@@ -1,0 +1,63 @@
+# Disk Scanner
+
+A small macOS disk usage scanner, in the spirit of DaisyDisk and GrandPerspective. Pick a folder, scan it, and drill down through its biggest folders and files. It's report-only: nothing is ever deleted.
+
+Built with [MyGo](https://mygo.run) native UI, so it's pure Go: no cgo, no JavaScript, no webview. The app is a 10 MB bundle and idles at about 33 MB of memory.
+
+![Disk Scanner, light](docs/screenshot.png)
+
+![Disk Scanner, dark](docs/screenshot-dark.png)
+
+## What it does
+
+- Scans your home folder, the whole startup disk (`/`), or any folder you type or choose.
+- Shows live progress while scanning (files, folders, bytes, current path), with a Cancel button (or Esc).
+- Lists a folder's children largest first, each with a bar, percent, size and item count. A two-ring sunburst on the left shows the same folder and its subfolders. Hovering a row lights up its slice and the other way around.
+- Click a folder (in the list or the chart) to drill down. Go back with the back button, the breadcrumbs, or ⌘↑.
+- "Reveal in Finder" (the magnifier on each row) runs `open -R <path>`.
+
+## How it counts
+
+- Real allocated size (`st_blocks * 512`), the same number `du` gives. The apparent size (file lengths) is shown next to it. They differ for sparse files and for APFS-compressed system files.
+- Symlinks are never followed. Each hard-linked file is counted once (deduped by device and inode).
+- It stays on the volume it started on. Scanning `/` includes the Data volume once through its firmlinks (`/Users`, `/Applications`, ...) and skips `/System/Volumes/Data` so nothing is counted twice. Other mount points are skipped and reported.
+- Folders it can't read are skipped and counted, shown as "N folders skipped (no access)".
+
+To keep memory flat on big scans, files under 64 KB are grouped into one "smaller files" row per folder, and folders under 1 MB total keep their totals but drop their children. Opening one of those scans it again on demand. Scanning a 164 GB home folder (2.8 million files, 327k folders) peaked at about 170 MB and settled at about 108 MB.
+
+## Full Disk Access
+
+macOS privacy protection hides some folders (Mail, Messages, Safari, other apps' containers) from apps that don't have Full Disk Access. They show up as skipped. To include them:
+
+1. Open System Settings › Privacy & Security › Full Disk Access (the "Open Settings" button in the app goes there).
+2. Add Disk Scanner and turn it on.
+3. Quit and reopen the app, then scan again.
+
+## Build and run
+
+Needs Go 1.27+ (with an older Go, `GOTOOLCHAIN=auto` downloads the right one).
+
+```bash
+GOTOOLCHAIN=auto go test ./...              # scanner and UI tests, headless
+GOTOOLCHAIN=auto go tool mygo build         # build/darwin-arm64/Disk Scanner.app and a .dmg
+open "build/darwin-arm64/Disk Scanner.app"
+```
+
+`go tool mygo dev` runs it with live reload. Passing a folder on the command line scans it at launch:
+
+```bash
+"build/darwin-arm64/Disk Scanner.app/Contents/MacOS/Disk Scanner" ~/Downloads
+```
+
+The app isn't notarized, so the first launch of a downloaded build needs right-click › Open.
+
+## Layout
+
+- `scanner/`: the scanner, independent of the UI, with tests on temp folder trees (sizes, sparse files, symlinks, hard links, permission denied, pruning, cancel).
+- `app.go`: app state and scan lifecycle.
+- `view.go`, `sunburst.go`: the UI.
+- `main_test.go`: `ui.NewTester` tests that scan, drill down, go back, and reveal.
+
+## License
+
+MIT
