@@ -334,21 +334,38 @@ func (s *Scanner) fail(n *Node, path string, err error) {
 	s.errs.Add(1)
 }
 
-// Expand scans a pruned folder again so its children can be shown. The
-// folder keeps the totals of the first scan; only its children are filled
-// in. It does nothing for a node that is not pruned.
-func Expand(ctx context.Context, n *Node, opts Options) error {
-	if !n.Pruned {
-		return nil
-	}
+// ScanChildren scans the folder n again and returns its children, parented
+// to n, without changing n. It only reads n's names, so it can run on
+// another goroutine while the UI keeps reading n; hand the result to
+// Graft on the UI's goroutine.
+func ScanChildren(ctx context.Context, n *Node, opts Options) ([]*Node, error) {
 	res, err := New(opts).Run(ctx, n.Path())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, c := range res.Root.Children {
 		c.Parent = n
 	}
-	n.Children = res.Root.Children
+	return res.Root.Children, nil
+}
+
+// Graft sets the children of a pruned folder found by ScanChildren. The
+// folder keeps the totals of the first scan.
+func Graft(n *Node, children []*Node) {
+	n.Children = children
 	n.Pruned = false
+}
+
+// Expand scans a pruned folder again so its children can be shown. It does
+// nothing for a node that is not pruned.
+func Expand(ctx context.Context, n *Node, opts Options) error {
+	if !n.Pruned {
+		return nil
+	}
+	kids, err := ScanChildren(ctx, n, opts)
+	if err != nil {
+		return err
+	}
+	Graft(n, kids)
 	return nil
 }
