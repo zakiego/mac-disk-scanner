@@ -18,6 +18,9 @@ import (
 // /private, ...), so a scan of / skips it to avoid counting them twice.
 const DataVolume = "/System/Volumes/Data"
 
+// ErrNotFolder is returned when the root to scan is a file.
+var ErrNotFolder = errors.New("not a folder")
+
 // Defaults for Options fields left at zero.
 const (
 	DefaultMinFileSize = 64 << 10 // 64 KiB
@@ -147,7 +150,7 @@ func (s *Scanner) Run(ctx context.Context, root string) (*Result, error) {
 		return nil, &os.PathError{Op: "lstat", Path: root, Err: err}
 	}
 	if st.Mode&syscall.S_IFMT != syscall.S_IFDIR {
-		return nil, fmt.Errorf("%s is not a folder", root)
+		return nil, fmt.Errorf("%s: %w", root, ErrNotFolder)
 	}
 
 	s.devs = map[int32]bool{st.Dev: true}
