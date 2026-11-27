@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "site/index.html"
+        ],
+        "createdAt": "2026-11-27T19:18:07.189Z",
+        "reason": "agent verified in browser 2026-11-28: .principles li has 32px padding-left beside its 1px border-left; the first li has neither (detector merges the phone media query)"
+      }
+    ]
+  }
+}

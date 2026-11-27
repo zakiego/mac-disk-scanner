@@ -1,0 +1,8 @@
+/assets/InterVariable.woff2
+  Cache-Control: public, max-age=31536000, immutable
+/assets/hero-dark.webp
+  Cache-Control: public, max-age=86400
+/assets/mark.svg
+  Cache-Control: public, max-age=86400
+/assets/mark-dark.svg
+  Cache-Control: public, max-age=86400
