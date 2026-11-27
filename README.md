@@ -10,10 +10,10 @@ Built with [MyGo](https://mygo.run) native UI, so it's pure Go: no cgo, no JavaS
 
 ## What it does
 
-- Scans your home folder, the whole startup disk (`/`), or any folder you type or choose.
-- Shows live progress while scanning (files, folders, bytes, current path), with a Cancel button (or Esc).
-- Lists a folder's children largest first, each with a bar, percent, size and item count. A two-ring sunburst on the left shows the same folder and its subfolders. Hovering a row lights up its slice and the other way around.
-- Click a folder (in the list or the chart) to drill down. Go back with the back button, the breadcrumbs, or ⌘↑.
+- Scans your home folder, the whole startup disk (`/`), or any folder you choose. Rescan or start a new scan from the top bar.
+- Shows live progress while scanning (files, folders, bytes, current path), with Cancel (or Esc).
+- Shows one stacked bar of where a folder's space goes, then a table of everything in it, largest first, with item count, size and share.
+- Click a folder in the table or in the bar's legend, or pick it with the arrow keys and press Enter, to drill down. Go back with the back button, the breadcrumbs, or ⌘↑.
 - "Reveal in Finder" (the magnifier on each row) runs `open -R <path>`.
 
 ## How it counts
@@ -29,7 +29,7 @@ To keep memory flat on big scans, files under 64 KB are grouped into one "smalle
 
 macOS privacy protection hides some folders (Mail, Messages, Safari, other apps' containers) from apps that don't have Full Disk Access. They show up as skipped. To include them:
 
-1. Open System Settings › Privacy & Security › Full Disk Access (the "Open Settings" button in the app goes there).
+1. Open System Settings › Privacy & Security › Full Disk Access (the "Open settings" button in the app goes there).
 2. Add Disk Scanner and turn it on.
 3. Quit and reopen the app, then scan again.
 
@@ -55,7 +55,7 @@ The app isn't notarized, so the first launch of a downloaded build needs right-c
 
 - `scanner/`: the scanner, independent of the UI, with tests on temp folder trees (sizes, sparse files, symlinks, hard links, permission denied, pruning, cancel).
 - `app.go`: app state and scan lifecycle.
-- `view.go`, `sunburst.go`: the UI.
+- `view.go`, `palette.go`: the UI. `DESIGN.md` records design decisions.
 - `main_test.go`: `ui.NewTester` tests that scan, drill down, go back, and reveal.
 
 ## License
