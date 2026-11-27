@@ -269,6 +269,32 @@ func TestCancelEndsScan(t *testing.T) {
 	}
 }
 
+func TestCancelLeavesScanningRightAway(t *testing.T) {
+	ta := newTestApp(t, tree(t))
+	ta.click("Choose a folder…")
+	ta.want("Cancel")
+	ta.click("Cancel")
+	// No update from the scan goroutine has run yet: a folder read stuck
+	// in iCloud must not keep the scanning screen up.
+	if ta.phase == scanning {
+		t.Fatal("still scanning right after Cancel")
+	}
+	ta.want("Scan home folder")
+	// Let the canceled scan report back; its result must be dropped.
+	for wait := time.After(300 * time.Millisecond); ; {
+		select {
+		case fn := <-ta.updates:
+			fn()
+			continue
+		case <-wait:
+		}
+		break
+	}
+	if ta.result != nil || ta.phase != idle {
+		t.Fatalf("canceled scan still landed: phase %v, result %v", ta.phase, ta.result)
+	}
+}
+
 func TestBadPathShowsError(t *testing.T) {
 	ta := newTestApp(t, filepath.Join(t.TempDir(), "missing"))
 	ta.click("Choose a folder…")

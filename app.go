@@ -51,9 +51,11 @@ type app struct {
 	// white text on the primary button stays readable.
 	darkBase, dark *ui.Theme
 
-	cancel    context.CancelFunc
-	gen       int // bumps on every scan, so stale results are dropped
-	expanding *scanner.Node
+	cancel context.CancelFunc
+	gen    int // bumps on every scan, so stale results are dropped
+	// beforeScan is the phase to go back to when a scan is canceled.
+	beforeScan phase
+	expanding  *scanner.Node
 
 	opts scanner.Options
 	// tick is how often progress is published while scanning; 0 turns
@@ -102,6 +104,7 @@ func (a *app) startScan() {
 	if before == scanning {
 		before = idle
 	}
+	a.beforeScan = before
 	a.phase = scanning
 	a.errMsg = ""
 	a.progress = scanner.Progress{Current: root}
@@ -183,9 +186,19 @@ func scanError(err error) string {
 	return err.Error()
 }
 
+// cancelScan stops the scan and leaves the scanning screen right away. A
+// folder read can't be interrupted once it has started (a cloud folder
+// downloading, a slow network share), so the scan goroutine winds down on
+// its own and the generation bump drops whatever it reports.
 func (a *app) cancelScan() {
 	if a.cancel != nil {
 		a.cancel()
+		a.cancel = nil
+	}
+	if a.phase == scanning {
+		a.gen++
+		a.phase = a.beforeScan
+		a.announce = "Scan canceled"
 	}
 }
 
