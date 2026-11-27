@@ -1,59 +1,59 @@
+// Disk Scanner shows what takes up space on a Mac: pick a folder, scan it,
+// and drill down through its largest folders and files.
 package main
 
 import (
-	"fmt"
 	"log"
+	"os/exec"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
-// app is the state the window shows. Its view builds the interface from
-// it, on the main thread, whenever the window needs a frame: after input,
-// after Window.Update, and while something animates.
-type app struct {
-	name  string
-	count int
-}
-
-func (a *app) view(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).Fill().Center().Gap(16).Padding(24).Children(func() {
-		ui.Text(c, "Disk Scanner").FontSize(26).Bold()
-		ui.TextInput(c, &a.name).Placeholder("Your name").Label("Name").Width(240)
-		greeting := "Hello!"
-		if a.name != "" {
-			greeting = fmt.Sprintf("Hello, %s!", a.name)
-		}
-		ui.Text(c, greeting).TextColor(t.TextMuted)
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			if ui.Button(c, "−").Width(44).Clicked() {
-				a.count--
-			}
-			ui.Textf(c, "%d", a.count).FontSize(20).Width(48).TextAlign(ui.Center)
-			if ui.PrimaryButton(c, "+").Width(44).Clicked() {
-				a.count++
-			}
-		})
-	})
-}
-
 func main() {
-	a := &app{}
+	a := newApp()
+	a.reveal = func(path string) error { return start("open", "-R", path) }
+	a.openURL = func(url string) error { return start("open", url) }
+
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
+		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:     "Disk Scanner",
-			Width:     480,
-			Height:    360,
-			MinWidth:  320,
-			MinHeight: 280,
-			// Opens where the user left it last time.
-			StateKey: "main",
-			// The window shows the interface MyGo draws, not a web page.
-			Content: ui.View(a.view),
+			Width:     880,
+			Height:    620,
+			MinWidth:  640,
+			MinHeight: 420,
+			StateKey:  "main",
+			Content:   ui.View(a.view),
 		})
+		a.update = win.Update
+		a.pickFolder = func(startDir string, chosen func(string)) {
+			// Dialog.Open waits for the user, so it can't run on the UI
+			// thread.
+			go func() {
+				paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+					Parent:      win,
+					Title:       "Choose a folder to scan",
+					ButtonLabel: "Choose",
+					DefaultPath: startDir,
+					Directory:   true,
+				})
+				if err == nil && len(paths) > 0 {
+					win.Update(func() { chosen(paths[0]) })
+				}
+			}()
+		}
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// start runs a command without waiting for it.
+func start(name string, args ...string) error {
+	cmd := exec.Command(name, args...)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
 }
