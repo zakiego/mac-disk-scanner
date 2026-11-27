@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"time"
 
@@ -37,9 +38,18 @@ type app struct {
 	// the build, so a state is never reset in place.
 	lists map[*scanner.Node]*ui.ListState
 
-	// rowHover and ringHover link the list and the chart: the item
-	// under the pointer in one lights up in the other.
-	rowHover, ringHover *scanner.Node
+	// expandingSince is when the view first showed the folder loading,
+	// so a load that finishes quickly never flashes a spinner.
+	expandingSince time.Time
+	// sels keeps the keyboard choice per folder's list.
+	sels map[*scanner.Node]*int
+	// announce is read out once by screen readers on the next frame.
+	announce string
+	// lastErr is the last error shown in a toast.
+	lastErr string
+	// darkBase and dark cache the dark theme with a darker accent, so
+	// white text on the primary button stays readable.
+	darkBase, dark *ui.Theme
 
 	cancel    context.CancelFunc
 	gen       int // bumps on every scan, so stale results are dropped
@@ -145,13 +155,32 @@ func (a *app) finishScan(gen int, before phase, res *scanner.Result, err error) 
 		a.phase = before // keep the previous result, if any
 	case err != nil:
 		a.phase = before
-		a.errMsg = err.Error()
+		a.errMsg = scanError(err)
 	default:
 		a.result = res
-		a.lists = nil
+		a.lists, a.sels = nil, nil
 		a.phase = done
 		a.show(res.Root)
+		a.announce = "Scan finished, " + humanBytes(res.Root.Size)
 	}
+}
+
+// scanError says what went wrong in words a person can act on.
+func scanError(err error) string {
+	var pe *fs.PathError
+	path := ""
+	if errors.As(err, &pe) {
+		path = tildePath(pe.Path)
+	}
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "Can't find " + path
+	case errors.Is(err, fs.ErrPermission):
+		return "No access to " + path
+	case errors.Is(err, scanner.ErrNotFolder):
+		return "That's a file, not a folder"
+	}
+	return err.Error()
 }
 
 func (a *app) cancelScan() {
@@ -163,7 +192,7 @@ func (a *app) cancelScan() {
 // show makes n the folder the list shows.
 func (a *app) show(n *scanner.Node) {
 	a.cur = n
-	a.crumb = len(n.Ancestors()) - 1
+	a.crumb = len(crumbTrail(n)) - 1
 	a.errMsg = ""
 }
 
@@ -181,6 +210,7 @@ func (a *app) open(n *scanner.Node) {
 		return
 	}
 	a.expanding = n
+	a.expandingSince = time.Time{}
 	gen, update, opts := a.gen, a.update, a.opts
 	go func() {
 		kids, err := scanner.ScanChildren(context.Background(), n, opts)
@@ -190,7 +220,7 @@ func (a *app) open(n *scanner.Node) {
 				return
 			}
 			if err != nil {
-				a.errMsg = err.Error()
+				a.errMsg = scanError(err)
 				return
 			}
 			scanner.Graft(n, kids)

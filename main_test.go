@@ -1,10 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"image/png"
-	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,6 +31,8 @@ func newTestApp(t *testing.T, root string) *testApp {
 	ta.update = func(fn func()) { ta.updates <- fn }
 	ta.reveal = func(p string) error { ta.revealed = append(ta.revealed, p); return nil }
 	ta.openURL = func(u string) error { ta.opened = append(ta.opened, u); return nil }
+	// The folder picker "chooses" whatever ta.path holds.
+	ta.pickFolder = func(_ string, chosen func(string)) { chosen(ta.path) }
 	ta.tt = ui.NewTester(ta.view, 1040, 700)
 	return ta
 }
@@ -108,12 +111,15 @@ func tree(t *testing.T) string {
 
 func TestEmptyState(t *testing.T) {
 	ta := newTestApp(t, t.TempDir())
-	ta.want("See what takes up space", "Scan", "Home", "Whole Disk", "Scan Home Folder", "Scan Whole Disk")
+	ta.want("Disk Scanner", "See what takes up space", "Scan home folder", "Scan whole disk", "Choose a folder…")
+	if ta.tt.HasText("Rescan") || ta.tt.HasText("Cancel") {
+		t.Errorf("top bar shows actions before any scan: %q", ta.tt.Texts())
+	}
 }
 
 func TestScanDrillDownAndBack(t *testing.T) {
 	ta := newTestApp(t, tree(t))
-	ta.click("Scan")
+	ta.click("Choose a folder…")
 	if ta.phase != scanning || !ta.tt.HasText("Scanning…") {
 		t.Fatalf("phase %v after Scan; texts %q", ta.phase, ta.tt.Texts())
 	}
@@ -121,7 +127,7 @@ func TestScanDrillDownAndBack(t *testing.T) {
 	if ta.phase != done || ta.cur != ta.result.Root {
 		t.Fatalf("phase %v, cur %v", ta.phase, ta.cur)
 	}
-	ta.want("Documents", "Pictures", "tiny", "1 smaller file", "On disk", "Files", "Folders")
+	ta.want("Documents", "Pictures", "tiny", "1 smaller file", "6 files · 4 folders")
 	if ta.cur.Files != 6 || ta.cur.Dirs != 4 {
 		t.Errorf("root files %d dirs %d, want 6 and 4", ta.cur.Files, ta.cur.Dirs)
 	}
@@ -165,7 +171,7 @@ func TestScanDrillDownAndBack(t *testing.T) {
 
 func TestBreadcrumbJumpsUp(t *testing.T) {
 	ta := newTestApp(t, tree(t))
-	ta.click("Scan")
+	ta.click("Choose a folder…")
 	ta.settle()
 	ta.click("Documents")
 	ta.tt.Frame()
@@ -183,7 +189,7 @@ func TestBreadcrumbJumpsUp(t *testing.T) {
 
 func TestPrunedFolderLoadsOnOpen(t *testing.T) {
 	ta := newTestApp(t, tree(t))
-	ta.click("Scan")
+	ta.click("Choose a folder…")
 	ta.settle()
 	tiny := ta.cur.Child("tiny")
 	if tiny == nil || !tiny.Pruned {
@@ -203,7 +209,7 @@ func TestPrunedFolderLoadsOnOpen(t *testing.T) {
 
 func TestRevealInFinder(t *testing.T) {
 	ta := newTestApp(t, tree(t))
-	ta.click("Scan")
+	ta.click("Choose a folder…")
 	ta.settle()
 	ta.click("Documents")
 	ta.tt.Frame()
@@ -230,10 +236,10 @@ func TestDeniedFoldersAreReported(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(locked, 0o755) })
 
 	ta := newTestApp(t, root)
-	ta.click("Scan")
+	ta.click("Choose a folder…")
 	ta.settle()
 	ta.want("1 folder skipped (no access)", "no access")
-	ta.click("Open Settings")
+	ta.click("Open settings")
 	if len(ta.opened) != 1 || ta.opened[0] != fullDiskAccessURL {
 		t.Errorf("opened %q", ta.opened)
 	}
@@ -248,22 +254,27 @@ func TestDeniedFoldersAreReported(t *testing.T) {
 
 func TestCancelEndsScan(t *testing.T) {
 	ta := newTestApp(t, tree(t))
-	ta.click("Scan")
+	ta.click("Choose a folder…")
 	ta.want("Cancel")
 	ta.click("Cancel")
 	ta.settle()
 	if ta.phase == scanning {
 		t.Fatal("still scanning after Cancel")
 	}
-	ta.want("Scan")
+	// A tiny tree can finish before Cancel lands; either way the scan ended.
+	if ta.result == nil {
+		ta.want("Scan home folder")
+	} else {
+		ta.want("Rescan")
+	}
 }
 
 func TestBadPathShowsError(t *testing.T) {
 	ta := newTestApp(t, filepath.Join(t.TempDir(), "missing"))
-	ta.click("Scan")
+	ta.click("Choose a folder…")
 	ta.settle()
-	if ta.phase != idle || ta.errMsg == "" {
-		t.Fatalf("phase %v, err %q", ta.phase, ta.errMsg)
+	if ta.phase != idle || ta.lastErr == "" {
+		t.Fatalf("phase %v, err %q", ta.phase, ta.lastErr)
 	}
 }
 
@@ -313,9 +324,54 @@ func TestScreenshot(t *testing.T) {
 	if os.Getenv("SCREENSHOT_DARK") != "" {
 		ta.tt.SetDark(true)
 	}
-	ta.click("Scan")
-	ta.settle()
-	ta.tt.Advance(time.Second) // let the chart's entrance finish
+	if w, h := os.Getenv("SCREENSHOT_W"), os.Getenv("SCREENSHOT_H"); w != "" && h != "" {
+		var ww, hh int
+		fmt.Sscan(w, &ww)
+		fmt.Sscan(h, &hh)
+		ta.tt.SetSize(ww, hh)
+	}
+	show := func(res *scanner.Result, cur *scanner.Node) {
+		ta.result, ta.phase = res, done
+		ta.show(cur)
+	}
+	switch os.Getenv("SCREENSHOT_STATE") {
+	case "worst":
+		r := worstResult()
+		show(r, r.Root)
+	case "deep":
+		r, leaf := deepResult()
+		show(r, leaf)
+	case "one":
+		r := oneResult()
+		show(r, r.Root)
+	case "emptydir":
+		r := emptyResult()
+		show(r, r.Root)
+	case "huge":
+		r := hugeResult()
+		show(r, r.Root)
+	case "worstscan":
+		ta.phase = scanning
+		ta.progress = scanner.Progress{Files: 12_345_678, Dirs: 1_284_912, Bytes: 4_812_345_678_901, Denied: 12_345,
+			Current: "/Users/aleksandra/Library/Containers/com.microsoft.teams2/Data/Library/Application Support/Microsoft/MSTeams/EBWebView/Default/Service Worker/CacheStorage/a4f1c0e9b7d2e8f36c1b0a9d8e7f6c5b4a3d2e1f0/index.txt"}
+	case "empty":
+	case "scanning":
+		ta.phase = scanning
+		ta.progress = scanner.Progress{Files: 412_337, Dirs: 61_204, Bytes: 48_210_000_000, Current: root + "/Library/Caches/com.apple.Safari/WebKitCache"}
+	default:
+		ta.click("Choose a folder…")
+		ta.settle()
+	}
+	if os.Getenv("SCREENSHOT_SELECT") != "" {
+		for i := 0; i < 12 && !ta.tt.Focused("Contents"); i++ {
+			ta.tt.Key(0, ui.KeyTab)
+		}
+		ta.tt.Key(0, ui.KeyDown)
+		ta.tt.Key(0, ui.KeyDown)
+	}
+	ta.tt.Move(1, 1) // no hover left over from the click
+	ta.tt.Frame()
+	ta.tt.Advance(time.Second) // let entrances finish
 	f, err := os.Create(out)
 	if err != nil {
 		t.Fatal(err)
@@ -330,7 +386,7 @@ func TestHomeCardScansHome(t *testing.T) {
 	ta := newTestApp(t, t.TempDir())
 	home, _ := os.UserHomeDir()
 	ta.app.opts.Concurrency = 1
-	ta.click("Scan Home Folder")
+	ta.click("Scan home folder")
 	if ta.path != home || ta.phase != scanning {
 		t.Errorf("path %q phase %v after Scan Home Folder", ta.path, ta.phase)
 	}
@@ -338,44 +394,83 @@ func TestHomeCardScansHome(t *testing.T) {
 	ta.settle()
 }
 
-func TestSunburstHitTest(t *testing.T) {
-	root := &scanner.Node{Name: "/r", Kind: scanner.Dir, Size: 100}
-	big := &scanner.Node{Name: "big", Kind: scanner.Dir, Size: 75, Parent: root}
-	small := &scanner.Node{Name: "small", Kind: scanner.File, Size: 25, Parent: root}
-	inner := &scanner.Node{Name: "inner", Kind: scanner.File, Size: 75, Parent: big}
-	root.Children = []*scanner.Node{big, small}
-	big.Children = []*scanner.Node{inner}
+func TestRescanAndNewScan(t *testing.T) {
+	root := tree(t)
+	ta := newTestApp(t, root)
+	ta.click("Choose a folder…")
+	ta.settle()
+	first := ta.result
+	ta.want("Rescan", "New scan")
 
-	theme := ui.LightTheme()
-	segs := layoutSegments(theme, root)
-	if len(segs) != 3 {
-		t.Fatalf("%d segments, want 3", len(segs))
+	writeFile(t, filepath.Join(root, "Movies", "clip.bin"), 4<<20)
+	ta.click("Rescan")
+	ta.settle()
+	if ta.result == first || ta.cur.Child("Movies") == nil {
+		t.Fatalf("Rescan did not pick up the new folder; texts %q", ta.tt.Texts())
 	}
-	const size = 200
-	at := func(ring int, angle float64) *scanner.Node {
-		r0, r1 := ringRadii(size, ring)
-		r := float64(r0+r1) / 2
-		x := float32(size/2 + r*math.Sin(angle))
-		y := float32(size/2 - r*math.Cos(angle))
-		if i := segmentAt(segs, size, x, y); i >= 0 {
-			return segs[i].node
+
+	ta.click("New scan")
+	ta.tt.Frame()
+	if ta.result != nil || ta.phase != idle {
+		t.Fatalf("New Scan left result %v phase %v", ta.result, ta.phase)
+	}
+	ta.want("Scan home folder")
+}
+
+func TestKeyboardDrillDown(t *testing.T) {
+	ta := newTestApp(t, tree(t))
+	ta.click("Choose a folder…")
+	ta.settle()
+	for i := 0; i < 12 && !ta.tt.Focused("Contents"); i++ {
+		ta.tt.Key(0, ui.KeyTab)
+	}
+	if !ta.tt.Focused("Contents") {
+		t.Fatal("Tab never reached the list")
+	}
+	ta.tt.Key(0, ui.KeyDown) // the first row, Documents
+	ta.tt.Key(0, ui.KeyEnter)
+	ta.tt.Frame()
+	if ta.cur.Name != "Documents" {
+		t.Fatalf("Enter opened %q, want Documents", ta.cur.Name)
+	}
+	ta.tt.Key(ui.Cmd, ui.KeyUp)
+	ta.tt.Frame()
+	if ta.cur != ta.result.Root {
+		t.Errorf("⌘↑ left cur at %q", ta.cur.Name)
+	}
+}
+
+func TestDeepBreadcrumbsCollapse(t *testing.T) {
+	res, leaf := deepResult()
+	trail := crumbTrail(leaf)
+	if len(trail) != 5 || trail[0] != res.Root || trail[1] != nil || trail[4] != leaf {
+		t.Fatalf("trail %v", trail)
+	}
+	ta := newTestApp(t, t.TempDir())
+	ta.result, ta.phase = res, done
+	ta.show(leaf)
+	ta.tt.Frame()
+	ta.click("…")
+	ta.tt.Frame()
+	if ta.cur != trail[2].Parent {
+		t.Errorf("clicking … went to %q, want %q", ta.cur.Name, trail[2].Parent.Name)
+	}
+}
+
+func TestScanErrorsAreReadable(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "file.txt")
+	writeFile(t, f, 1)
+	for path, want := range map[string]string{
+		filepath.Join(dir, "missing"): "Can't find ",
+		f:                             "That's a file, not a folder",
+	} {
+		ta := newTestApp(t, path)
+		ta.click("Choose a folder…")
+		ta.settle()
+		if !strings.HasPrefix(ta.lastErr, want) {
+			t.Errorf("%s: error %q, want prefix %q", path, ta.lastErr, want)
 		}
-		return nil
-	}
-	// big covers the first three quarters clockwise from the top.
-	if n := at(0, math.Pi/2); n != big {
-		t.Errorf("inner ring at 3 o'clock: %v", n)
-	}
-	if n := at(0, 1.75*math.Pi); n != small {
-		t.Errorf("inner ring at 10:30: %v", n)
-	}
-	if n := at(1, math.Pi); n != inner {
-		t.Errorf("outer ring at 6 o'clock: %v", n)
-	}
-	if n := at(1, 1.75*math.Pi); n != nil {
-		t.Errorf("outer ring over a file: %v", n)
-	}
-	if i := segmentAt(segs, size, size/2, size/2); i != -1 {
-		t.Errorf("center hit segment %d", i)
+		ta.want(ta.lastErr) // shown in a toast
 	}
 }

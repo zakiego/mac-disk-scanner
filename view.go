@@ -42,7 +42,26 @@ var (
 	openIcon    = ui.MustParseSVG(openSVG)
 )
 
-const chartSize = 248
+const chartSize = 232
+
+// Motion curves: a strong ease-out for presses and entrances, and CSS's
+// ease for color changes.
+var (
+	easeOut = ui.CubicBezier(0.23, 1, 0.32, 1)
+	easeCSS = ui.CubicBezier(0.25, 0.1, 0.25, 1)
+)
+
+// pressable gives a custom pressable the same feedback as a button: it
+// shrinks a little while pressed, less for big surfaces. MyGo skips the
+// motion when the desktop asks for less.
+func pressable(e ui.Element, scale float32) ui.Element {
+	target := float32(1)
+	if e.Pressed() {
+		target = scale
+	}
+	s := e.AnimateWith("press", target, 160*time.Millisecond, easeOut)
+	return e.Scale(s, s)
+}
 
 // surfaces are the two background levels: the window, and the cards on it.
 func surfaces(t *ui.Theme) (window, card ui.Color) {
@@ -52,26 +71,21 @@ func surfaces(t *ui.Theme) (window, card ui.Color) {
 	return t.Background.Mix(t.Text, 0.035), t.Background
 }
 
-// card styles e as a raised panel.
+// card styles e as a panel: a hairline ring and one small shadow.
 func card(t *ui.Theme, e ui.Element) ui.Element {
 	_, bg := surfaces(t)
-	shadow := ui.RGBA(0, 0, 0, 0.06)
+	ring, shadow := ui.RGBA(0, 0, 0, 0.10), ui.RGBA(0, 0, 0, 0.05)
 	if t.Dark {
-		shadow = ui.RGBA(0, 0, 0, 0.35)
+		ring, shadow = t.Border, ui.RGBA(0, 0, 0, 0.3)
 	}
-	return e.Background(bg).Radius(14).Border(1, t.Border.Alpha(0.7)).
-		Shadow(0, 1, 2, 0, shadow).Shadow(0, 8, 24, -8, shadow)
+	return e.Background(bg).Radius(12).Border(1, ring).Shadow(0, 1, 2, 0, shadow)
 }
 
-// logo is the app's mark: a small two-tone ring.
+// logo is the app's mark: a small segmented ring.
 func logo(c *ui.Context, size float32) {
-	t := c.Theme()
+	pal := paletteFor(c.Theme())
 	ui.Box(c).Size(size, size).AccessHidden(true).Draw(func(p *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		pal := paletteLight
-		if t.Dark {
-			pal = paletteDark
-		}
 		stops := []float64{0, 0.42, 0.68, 0.86, 1}
 		for i := range 4 {
 			a0, a1 := stops[i]*2*math.Pi+0.08, stops[i+1]*2*math.Pi-0.08
@@ -80,13 +94,37 @@ func logo(c *ui.Context, size float32) {
 	})
 }
 
-func (a *app) view(c *ui.Context) {
+// theme is the window's theme, with a darker accent in dark mode so white
+// text on the primary button reads at 4.5:1.
+func (a *app) theme(c *ui.Context) *ui.Theme {
 	t := c.Theme()
+	if !t.Dark || t == a.dark {
+		return t
+	}
+	if a.darkBase != t {
+		cp := *t
+		cp.Accent, cp.AccentHover, cp.AccentPressed = ui.Hex("#2563eb"), ui.Hex("#1d4ed8"), ui.Hex("#1e40af")
+		a.darkBase, a.dark = t, &cp
+	}
+	c.SetTheme(a.dark)
+	return a.dark
+}
+
+func (a *app) view(c *ui.Context) {
+	t := a.theme(c)
 	if c.Shortcut(ui.Cmd, ui.KeyUp) {
 		a.goUp()
 	}
 	if a.phase == scanning && c.Shortcut(0, ui.KeyEscape) {
 		a.cancelScan()
+	}
+	if a.errMsg != "" {
+		c.Toast(a.errMsg)
+		a.lastErr, a.errMsg = a.errMsg, ""
+	}
+	if a.announce != "" {
+		c.Announce(a.announce)
+		a.announce = ""
 	}
 	winBG, _ := surfaces(t)
 
@@ -104,43 +142,36 @@ func (a *app) view(c *ui.Context) {
 	})
 }
 
+// toolbar is the app's name and the one or two actions that matter now:
+// Cancel while scanning, Rescan and New scan once there's a result. What
+// to scan is chosen on the start screen.
 func (a *app) toolbar(c *ui.Context) {
-	t := c.Theme()
-	_, cardBG := surfaces(t)
-	busy := a.phase == scanning
-	ui.Row(c).Gap(8).Padding(10, 16).AlignItems(ui.Center).Background(cardBG).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).MarginEnd(8).Children(func() {
-			logo(c, 22)
-			ui.Text(c, "Disk Scanner").FontWeight(650).SingleLine()
-		})
-		if ui.TextInput(c, &a.path).Placeholder("Folder to scan").Label("Folder to scan").
-			Disabled(busy).Grow(1).MinWidth(160).Submitted() {
-			a.startScan()
-		}
-		if a.pickFolder != nil {
-			ui.Button(c.Key("choose"), "Choose…").Disabled(busy).OnClick(a.choose)
-		}
-		ui.Button(c.Key("home"), "").Label("Home").Tooltip("Scan your home folder").Disabled(busy).
-			Children(func() {
-				ui.Icon(c, homeIcon)
-				ui.Text(c, "Home").SingleLine()
-			}).OnClick(a.scanHome)
-		ui.Button(c.Key("disk"), "").Label("Whole Disk").Tooltip("Scan / (the startup disk)").Disabled(busy).
-			Children(func() {
-				ui.Icon(c, diskIcon)
-				ui.Text(c, "Whole Disk").SingleLine()
-			}).OnClick(func() { a.scanPath("/") })
-		if busy {
-			ui.Button(c.Key("cancel"), "Cancel").Width(80).OnClick(a.cancelScan)
-		} else {
-			ui.PrimaryButton(c.Key("scan"), "Scan").Width(80).OnClick(a.startScan)
+	ui.Row(c).Gap(8).Padding(10, 16).AlignItems(ui.Center).MinHeight(52).Children(func() {
+		logo(c, 20)
+		ui.Text(c, "Disk Scanner").FontWeight(600).SingleLine()
+		ui.Spacer(c)
+		switch {
+		case a.phase == scanning:
+			ui.Button(c.Key("cancel"), "Cancel").Tooltip("Stop scanning (Esc)").OnClick(a.cancelScan)
+		case a.result != nil:
+			ui.Button(c.Key("rescan"), "Rescan").Tooltip("Scan " + tildePath(a.result.Root.Name) + " again").
+				OnClick(func() { a.scanPath(a.result.Root.Name) })
+			ui.PrimaryButton(c.Key("new"), "New scan").OnClick(a.newScan)
 		}
 	})
 }
 
+// newScan goes back to the start screen to pick something else to scan.
+func (a *app) newScan() {
+	a.result, a.cur, a.lists, a.sels = nil, nil, nil, nil
+	a.phase = idle
+	a.errMsg = ""
+}
+
+// choose asks for a folder and scans it right away.
 func (a *app) choose() {
 	if a.pickFolder != nil {
-		a.pickFolder(expandHome(a.path), func(p string) { a.path = p })
+		a.pickFolder(expandHome(a.path), a.scanPath)
 	}
 }
 
@@ -152,23 +183,19 @@ func (a *app) scanHome() {
 
 func (a *app) emptyView(c *ui.Context) {
 	t := c.Theme()
+	pal := paletteFor(t)
 	ui.Column(c).Grow(1).Center().Gap(28).Padding(32).Children(func() {
-		ui.Column(c).AlignItems(ui.Center).Gap(14).Children(func() {
-			logo(c, 96)
-			ui.Text(c, "See what takes up space").FontSize(28).FontWeight(700)
-			ui.Text(c, "Scan a folder to get a map of everything in it, biggest first. Nothing is ever deleted.").
-				TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(440)
+		ui.Column(c).AlignItems(ui.Center).Gap(12).Children(func() {
+			logo(c, 72)
+			ui.Text(c, "See what takes up space").FontSize(20).FontWeight(600)
 		})
-		ui.Row(c).Gap(14).Wrap().Justify(ui.Center).Children(func() {
-			a.choiceCard(c, "home-card", homeIcon, paletteFor(t)[0], "Scan Home Folder", tildePath(homeDir())+"  ·  your files and app data", a.scanHome)
-			a.choiceCard(c, "disk-card", diskIcon, paletteFor(t)[1], "Scan Whole Disk", "/  ·  everything on the startup disk", func() { a.scanPath("/") })
+		ui.Row(c).Gap(16).Wrap().Justify(ui.Center).AlignItems(ui.Stretch).Children(func() {
+			a.choiceCard(c, "home-card", homeIcon, pal[0], "Scan home folder", tildePath(homeDir()), a.scanHome)
+			a.choiceCard(c, "disk-card", diskIcon, pal[1], "Scan whole disk", "/", func() { a.scanPath("/") })
 			if a.pickFolder != nil {
-				a.choiceCard(c, "pick-card", openIcon, paletteFor(t)[5], "Choose a Folder…", "Any folder or drive", a.choose)
+				a.choiceCard(c, "pick-card", openIcon, pal[2], "Choose a folder…", "", a.choose)
 			}
 		})
-		if a.errMsg != "" {
-			ui.Text(c, a.errMsg).TextColor(t.Danger)
-		}
 	})
 }
 
@@ -186,19 +213,20 @@ func homeDir() string {
 
 func (a *app) choiceCard(c *ui.Context, key string, icon *ui.SVG, tint ui.Color, title, sub string, fn func()) {
 	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Label(title).Width(220).Padding(18).Gap(12).
-		Transition(ui.ElementTransition{Duration: 160 * time.Millisecond, Shadows: true, Colors: true})
+	b := ui.ButtonBase(c.Key(key)).Label(title).Width(200).Padding(16).Gap(12).
+		Transition(ui.ElementTransition{Duration: 150 * time.Millisecond, Ease: easeCSS, Colors: true})
 	card(t, b)
+	pressable(b, 0.99)
 	if b.Hovered() {
-		b.Border(1, tint.Alpha(0.6)).Translate(0, -2)
+		b.Background(t.Text.Alpha(0.04).Mix(t.Background, 0.5))
 	}
-	b.Column().AlignItems(ui.Start).Children(func() {
-		ui.Box(c).Size(40, 40).Radius(10).Background(tint.Alpha(0.14)).Center().Children(func() {
-			ui.Icon(c, icon).FontSize(20).TextColor(tint)
-		})
-		ui.Column(c).Gap(4).Children(func() {
+	b.Column().AlignItems(ui.Start).Justify(ui.Start).Children(func() {
+		ui.Icon(c, icon).FontSize(20).TextColor(tint)
+		ui.Column(c).Gap(2).Children(func() {
 			ui.Text(c, title).FontWeight(600)
-			ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).SingleLine().TruncateMiddle()
+			if sub != "" {
+				ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).SingleLine().TruncateMiddle().Tooltip(sub)
+			}
 		})
 	}).OnClick(fn)
 }
@@ -206,196 +234,309 @@ func (a *app) choiceCard(c *ui.Context, key string, icon *ui.SVG, tint ui.Color,
 func (a *app) scanningView(c *ui.Context) {
 	t := c.Theme()
 	p := a.progress
-	ui.Column(c).Grow(1).Center().Gap(22).Padding(32).Children(func() {
-		spinner := ui.Box(c).Size(120, 120).AccessHidden(true)
-		turn := spinner.Loop("spin", 1400*time.Millisecond, ui.Linear)
+	ui.Column(c).Grow(1).Center().Gap(20).Padding(32).Children(func() {
+		spinner := ui.Box(c).Size(112, 112).AccessHidden(true)
+		turn := spinner.Loop("spin", 900*time.Millisecond, ui.Linear)
 		pal := paletteFor(t)
 		spinner.Draw(func(pt *ui.Painter, r ui.Rect) {
 			cx, cy := r.X+r.W/2, r.Y+r.H/2
-			pt.FillPath(arcPath(cx, cy, 44, 58, 0, 2*math.Pi), t.Border.Alpha(0.4))
+			pt.FillPath(arcPath(cx, cy, 42, 54, 0, 2*math.Pi), t.Border.Alpha(0.4))
 			base := float64(turn) * 2 * math.Pi
 			for i, f := range []float64{0.34, 0.2, 0.12} {
 				off := base + float64(i)*2.2
-				pt.FillPath(arcPath(cx, cy, 44, 58, off, off+f*2*math.Pi), pal[i])
+				pt.FillPath(arcPath(cx, cy, 42, 54, off, off+f*2*math.Pi), pal[i])
 			}
 		})
-		ui.Column(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, "Scanning…").FontSize(14).FontWeight(600).TextColor(t.TextMuted)
-			ui.Text(c, humanBytes(p.Bytes)).FontSize(34).FontWeight(700).FontFeatures("tnum")
-		})
-		ui.Row(c).Gap(10).Children(func() {
-			statChip(c, "Files", count(p.Files))
-			statChip(c, "Folders", count(p.Dirs))
+		ui.Column(c).AlignItems(ui.Center).Gap(4).Children(func() {
+			ui.Text(c, "Scanning…").FontSize(13).TextColor(t.TextMuted)
+			ui.Text(c, humanBytes(p.Bytes)).FontSize(32).FontWeight(600).LetterSpacing(-0.6).FontFeatures("tnum")
+			line := plural(p.Files, "file", "files") + " · " + plural(p.Dirs, "folder", "folders")
 			if p.Denied > 0 {
-				statChip(c, "No access", count(p.Denied))
+				line += " · " + count(p.Denied) + " no access"
 			}
+			ui.Text(c, line).TextColor(t.TextMuted).FontFeatures("tnum")
 		})
 		ui.Text(c, tildePath(p.Current)).TextColor(t.TextMuted).FontSize(12).
 			SingleLine().TruncateMiddle().MaxWidth(560)
 	})
 }
 
-func statChip(c *ui.Context, label, value string) {
-	t := c.Theme()
-	card(t, ui.Column(c)).Radius(10).Padding(8, 14).AlignItems(ui.Center).MinWidth(96).Gap(2).Children(func() {
-		ui.Text(c, value).FontWeight(650).FontFeatures("tnum")
-		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted)
-	})
+// crumbTrail is the breadcrumb path to n. Deep paths keep the root and the
+// last three folders, with nil standing for the folders in between.
+func crumbTrail(n *scanner.Node) []*scanner.Node {
+	anc := n.Ancestors()
+	if len(anc) <= 5 {
+		return anc
+	}
+	return append([]*scanner.Node{anc[0], nil}, anc[len(anc)-3:]...)
 }
 
 func (a *app) resultView(c *ui.Context) {
-	t := c.Theme()
 	res, cur := a.result, a.cur
-	anc := cur.Ancestors()
 
-	ui.Column(c).Grow(1).Gap(14).Padding(16, 20, 20).Children(func() {
+	// A finished scan fades in once; keyed on the result, so drilling
+	// down never replays it.
+	ui.Column(c.Key(res)).Grow(1).Gap(14).Padding(16, 20, 20).
+		Transition(ui.ElementTransition{
+			Duration: 200 * time.Millisecond, Ease: easeOut,
+			Enter: &ui.Motion{Opacity: 0, Y: 4},
+		}).Children(func() {
 		// Where we are.
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			back := ui.ButtonBase(c.Key("back")).Label("Back").Tooltip("Up one folder (⌘↑)").
-				Size(30, 30).Radius(15).Center().Disabled(cur.Parent == nil || a.expanding != nil)
-			card(t, back).Radius(15)
-			if back.Hovered() && cur.Parent != nil {
-				back.Background(t.SurfaceHover)
-			}
-			back.Children(func() { ui.Icon(c, chevronIcon).FontSize(14) }).OnClick(a.goUp)
+			ui.Button(c.Key("back"), "").Label("Back").Tooltip("Back (⌘↑)").
+				Disabled(cur.Parent == nil || a.expanding != nil).
+				Children(func() { ui.Icon(c, chevronIcon) }).OnClick(a.goUp)
 
-			items := make([]string, len(anc))
-			for i, n := range anc {
-				items[i] = n.Name
+			trail := crumbTrail(cur)
+			items := make([]string, len(trail))
+			for i, n := range trail {
+				switch {
+				case n == nil:
+					items[i] = "…"
+				case i == 0:
+					items[i] = tildePath(n.Name)
+				default:
+					items[i] = n.Name
+				}
 			}
-			items[0] = tildePath(items[0])
-			if ui.Breadcrumbs(c, items, &a.crumb).Label("Path").Grow(1).Changed() &&
-				a.crumb >= 0 && a.crumb < len(anc) && a.expanding == nil {
-				a.show(anc[a.crumb])
+			if ui.Breadcrumbs(c, items, &a.crumb).Label("Path").Grow(1).Shrink(1).MinWidth(0).Changed() &&
+				a.crumb >= 0 && a.crumb < len(trail) && a.expanding == nil {
+				to := trail[a.crumb]
+				if to == nil { // the collapsed middle: one level above the first shown
+					to = trail[a.crumb+1].Parent
+				}
+				a.show(to)
 			}
 		})
 
 		if res.Denied > 0 {
 			a.deniedNotice(c, res.Denied)
 		}
-		if a.errMsg != "" {
-			ui.Text(c, a.errMsg).TextColor(t.Danger)
-		}
 
-		// The list is built first so the chart, laid out to its left,
-		// sees which row is hovered in the same pass.
-		var clicked *scanner.Node
-		ui.Row(c).Grow(1).Gap(16).AlignItems(ui.Stretch).Reverse().Children(func() {
-			if n := a.childList(c, cur); n != nil {
-				clicked = n
-			}
-			card(t, ui.Column(c)).Width(chartSize + 40).Padding(20).Gap(16).AlignItems(ui.Center).Children(func() {
-				n, hov := a.sunburst(c, cur, chartSize, a.rowHover)
-				a.ringHover = hov
-				if n != nil {
-					clicked = n
-				}
-				ui.Grid(c).Columns(2).Gap(8).FillWidth().Children(func() {
-					stat(c, "On disk", humanBytes(cur.Size))
-					stat(c, "Apparent", humanBytes(cur.Apparent))
-					stat(c, "Files", count(cur.Files))
-					stat(c, "Folders", count(cur.Dirs))
-				})
-				if res.OtherVolumes > 0 {
-					ui.Text(c, plural(res.OtherVolumes, "other volume", "other volumes")+" not scanned").
-						FontSize(11).TextColor(t.TextMuted)
-				}
-			})
-		})
-		if clicked != nil {
+		if clicked := a.ledger(c, cur); clicked != nil {
 			a.open(clicked)
 		}
 	})
 }
 
-func stat(c *ui.Context, label, value string) {
-	t := c.Theme()
-	ui.Column(c).Gap(2).Padding(8, 10).Radius(8).Background(t.Text.Alpha(0.04)).Children(func() {
-		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted)
-		ui.Text(c, value).FontWeight(650).FontFeatures("tnum").SingleLine()
-	})
-}
-
-func (a *app) deniedNotice(c *ui.Context, denied int64) {
-	t := c.Theme()
-	ui.Row(c).Gap(12).Padding(10, 14).AlignItems(ui.Center).Radius(12).
-		Background(t.Warning.Alpha(0.10)).Border(1, t.Warning.Alpha(0.35)).Children(func() {
-		ui.Box(c).Size(30, 30).Radius(8).Background(t.Warning.Alpha(0.18)).Center().Children(func() {
-			ui.Icon(c, lockIcon).TextColor(t.Warning)
-		})
-		ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-			ui.Text(c, plural(denied, "folder", "folders")+" skipped (no access)").FontWeight(600)
-			ui.Text(c, "macOS protects some folders (Mail, Messages, Safari, other apps' data). "+
-				"Add Disk Scanner under System Settings › Privacy & Security › Full Disk Access, then scan again.").
-				FontSize(12).TextColor(t.TextMuted)
-		})
-		ui.Button(c.Key("fda"), "Open Settings").OnClick(func() {
-			if err := a.openURL(fullDiskAccessURL); err != nil {
-				a.errMsg = err.Error()
-			}
-		})
-	})
-}
-
-// childList shows cur's children and returns the folder clicked, if any.
-func (a *app) childList(c *ui.Context, cur *scanner.Node) (clicked *scanner.Node) {
+// ledger shows where cur's space goes: one stacked bar of its biggest
+// entries, then every entry as a row of a table. It returns the folder
+// opened, if any: clicked, picked from the legend, or chosen with the arrow
+// keys and Enter.
+func (a *app) ledger(c *ui.Context, cur *scanner.Node) (clicked *scanner.Node) {
 	t := c.Theme()
 	kids := cur.Children
-	a.rowHover = nil
-	list := card(t, ui.Column(c)).Grow(1).Shrink(1).MinWidth(0).Clip()
-	list.Children(func() {
-		if a.expanding == cur {
-			ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
-				ui.Spinner(c).Label("Loading")
-				ui.Text(c, "Reading "+cur.Name+"…").TextColor(t.TextMuted)
-			})
-			return
+	pal := paletteFor(t)
+	// The bar and its legend show the entries with a color of their own.
+	var top []*scanner.Node
+	for i, n := range kids {
+		if i >= len(pal) || cur.Size == 0 || float64(n.Size)/float64(cur.Size) < 0.005 {
+			break
 		}
-		// Header.
-		ui.Row(c).Padding(12, 16, 8).Gap(8).AlignItems(ui.Baseline).Children(func() {
-			ui.Text(c, "Contents").FontWeight(650)
-			ui.Text(c, plural(int64(len(kids)), "entry", "entries")).FontSize(12).TextColor(t.TextMuted)
-		})
+		top = append(top, n)
+	}
+	// What the bar leaves is one gray segment, so it always adds up.
+	var rest scanner.Node
+	for _, n := range kids[len(top):] {
+		rest.Size += n.Size
+		rest.Files++
+	}
+	rest.Name = plural(rest.Files, "other item", "other items")
+	showRest := cur.Size > 0 && float64(rest.Size)/float64(cur.Size) >= 0.005
+	gray := t.TextMuted.Alpha(0.45)
+	rowColor := func(i int, n *scanner.Node) ui.Color {
+		if i < len(top) {
+			return colorFor(t, i, n)
+		}
+		return gray
+	}
 
-		if a.lists == nil {
-			a.lists = map[*scanner.Node]*ui.ListState{}
-		}
-		ls := a.lists[cur]
-		if ls == nil {
-			ls = &ui.ListState{}
-			a.lists[cur] = ls
-		}
-		ls.Key = func(i int) any { return kids[i] }
-		ls.Label = func(i int) string { return rowName(kids[i]) }
-		ui.List(c.Key(cur), ls, len(kids)).Grow(1).Padding(0, 8, 8).Gap(2).Label("Contents").
-			Rows(func(row ui.ListRow) {
-				rc := row.Context
-				n := kids[row.Index]
-				col := colorFor(t, row.Index, n)
-				hovered := row.Hovered()
-				if hovered {
-					a.rowHover = n
-				}
-				r := ui.Row(rc).Gap(12).Padding(8, 10).AlignItems(ui.Center).Radius(10)
-				r.Draw(func(p *ui.Painter, b ui.Rect) {
-					if hovered || (a.ringHover != nil && a.ringHover == n) {
-						p.Fill(b, col.Alpha(0.10), 10)
+	ui.Column(c).Grow(1).Shrink(1).MinHeight(0).Gap(16).Children(func() {
+		// The summary sits on the window, not in a card.
+		ui.Column(c).Gap(10).PaddingX(4).Children(func() {
+			ui.Row(c).Gap(10).AlignItems(ui.Baseline).Children(func() {
+				ui.Text(c, humanBytes(cur.Size)).FontSize(24).FontWeight(600).LetterSpacing(-0.5).FontFeatures("tnum").
+					Tooltip(humanBytes(cur.Apparent) + " apparent size")
+				ui.Text(c, plural(cur.Files, "file", "files")+" · "+plural(cur.Dirs, "folder", "folders")).
+					TextColor(t.TextMuted).FontFeatures("tnum")
+			})
+			if cur.Size > 0 {
+				ui.Row(c).Height(10).Radius(5).Clip().Background(t.Text.Alpha(0.07)).Gap(2).AccessHidden(true).Children(func() {
+					for i, n := range top {
+						ui.Box(c).Height(10).WidthPercent(float32(float64(n.Size) / float64(cur.Size) * 100)).
+							Background(colorFor(t, i, n))
+					}
+					if showRest {
+						ui.Box(c).Height(10).Grow(1).Background(gray)
 					}
 				})
-				r.Children(func() { a.row(rc, cur, n, col) })
-				if n.IsDir() && r.RowClicked() {
-					clicked = n
+			}
+			if len(top) > 0 || showRest {
+				ui.Row(c).Wrap().GapX(4).GapY(4).MarginX(-6).Children(func() {
+					for i, n := range top {
+						dot := func() {
+							ui.Box(c).Size(8, 8).Radius(4).Background(colorFor(t, i, n))
+							ui.Text(c, rowName(n)).FontSize(12).SingleLine().TruncateMiddle().MaxWidth(160)
+							ui.Text(c, percent(n.Size, cur.Size)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
+						}
+						if !n.IsDir() || n.Denied {
+							ui.Row(c).Gap(6).Padding(2, 6).AlignItems(ui.Center).Tooltip(rowName(n)).Children(dot)
+							continue
+						}
+						chip := ui.ButtonBase(c.Key(n)).Label(rowName(n)).Tooltip(rowName(n)).Padding(2, 6).Radius(8).Gap(6)
+						pressable(chip, 0.97)
+						if chip.Hovered() {
+							chip.Background(t.Text.Alpha(0.06))
+						}
+						chip.Row().AlignItems(ui.Center).Children(dot).OnClick(func() { a.open(n) })
+					}
+					if showRest {
+						ui.Row(c).Gap(6).Padding(2, 6).AlignItems(ui.Center).Children(func() {
+							ui.Box(c).Size(8, 8).Radius(4).Background(gray)
+							ui.Text(c, rest.Name).FontSize(12).SingleLine()
+							ui.Text(c, percent(rest.Size, cur.Size)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
+						})
+					}
+				})
+			}
+		})
+
+		// Every entry, one 44px row each.
+		card(t, ui.Column(c)).Grow(1).Shrink(1).MinHeight(0).Clip().Children(func() {
+			if a.expanding == cur {
+				// Most folders load in a blink: show the spinner only after
+				// 250ms, so a fast load doesn't flash it.
+				now := c.Now()
+				if a.expandingSince.IsZero() {
+					a.expandingSince = now
 				}
-			}).Children(func() {
-			if len(kids) == 0 {
-				msg := "This folder is empty."
-				if cur.Denied {
-					msg = "No access to this folder."
+				if wait := 250*time.Millisecond - now.Sub(a.expandingSince); wait > 0 {
+					c.After(wait)
+					return
 				}
-				ui.Text(c, msg).TextColor(t.TextMuted).Padding(12)
+				ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
+					ui.Spinner(c).Label("Loading")
+					ui.Text(c, "Reading "+cur.Name+"…").TextColor(t.TextMuted)
+				})
+				return
+			}
+
+			if a.lists == nil {
+				a.lists = map[*scanner.Node]*ui.ListState{}
+				a.sels = map[*scanner.Node]*int{}
+			}
+			ls, sel := a.lists[cur], a.sels[cur]
+			if ls == nil {
+				ls, sel = &ui.ListState{}, new(int)
+				*sel = -1
+				a.lists[cur], a.sels[cur] = ls, sel
+			}
+			ls.Key = func(i int) any { return kids[i] }
+			ls.Label = func(i int) string { return rowName(kids[i]) }
+			ls.Selected = sel
+			ls.RowHeight = 44
+			cols := []ui.TableColumn{
+				{Title: "Name"},
+				{Title: "Items", Width: 96, Align: ui.End},
+				{Title: "Size", Width: 84, Align: ui.End},
+				{Title: "Share", Width: 128, Align: ui.End},
+				{ID: "actions", Width: 44},
+			}
+			tbl := ui.Table(c.Key(cur), ls, cols, len(kids), func(row, col int) {
+				n := kids[row]
+				if c := a.cell(c, cur, n, col, rowColor(row, n), *sel == row); c != nil {
+					clicked = c
+				}
+			}).Grow(1).Label("Contents").Dividers(1, t.Border.Alpha(0.6))
+			tbl.Children(func() {
+				if len(kids) == 0 {
+					msg := "This folder is empty"
+					if cur.Denied {
+						msg = "No access to this folder"
+					}
+					ui.Text(c, msg).TextColor(t.TextMuted).Padding(16)
+				}
+			})
+			if tbl.Submitted() && *sel >= 0 && *sel < len(kids) && kids[*sel].IsDir() {
+				clicked = kids[*sel]
 			}
 		})
 	})
+	return clicked
+}
+
+// cell builds one column of an entry's row and returns the entry if its
+// row was clicked open. On the chosen row, which the table fills with the
+// accent, text and marks take the accent's text color.
+func (a *app) cell(c *ui.Context, cur, n *scanner.Node, col int, color ui.Color, chosen bool) (clicked *scanner.Node) {
+	t := c.Theme()
+	text, muted := t.Text, t.TextMuted
+	if chosen {
+		text, muted, color = t.AccentText, t.AccentText.Alpha(0.8), t.AccentText
+	}
+	switch col {
+	case 0:
+		icon := fileIcon
+		switch {
+		case n.Denied:
+			icon = lockIcon
+			if !chosen {
+				color = t.Warning
+			}
+		case n.IsDir():
+			icon = folderIcon
+		case n.Kind == scanner.SmallFiles:
+			icon = filesIcon
+		}
+		r := ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).PaddingStart(4)
+		r.Children(func() {
+			ui.Icon(c, icon).FontSize(16).TextColor(color)
+			name := ui.Text(c, rowName(n)).FontWeight(500).TextColor(text).SingleLine().TruncateMiddle().
+				Shrink(1).MinWidth(0).Tooltip(rowName(n))
+			if n.Kind == scanner.SmallFiles {
+				name.TextColor(muted).Tooltip("Files under " + humanBytes(minFileSize(a.opts)) + " each")
+			}
+		})
+		if n.IsDir() && r.RowClicked() {
+			clicked = n
+		}
+	case 1:
+		items := "–"
+		switch {
+		case n.Denied:
+			items = "no access"
+		case n.IsDir(), n.Kind == scanner.SmallFiles:
+			items = count(n.Items())
+		}
+		ui.Text(c, items).TextColor(muted).FontFeatures("tnum").SingleLine()
+	case 2:
+		ui.Text(c, humanBytes(n.Size)).FontWeight(600).TextColor(text).FontFeatures("tnum").SingleLine().
+			Tooltip(fmt.Sprintf("%s on disk, %s apparent", humanBytes(n.Size), humanBytes(n.Apparent)))
+	case 3:
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			track := t.Text.Alpha(0.07)
+			if chosen {
+				track = t.AccentText.Alpha(0.25)
+			}
+			ui.Meter(c, float64(n.Size), 0, float64(max(cur.Size, 1)), &ui.MeterLevels{NormalColor: color}).
+				Label("Share of " + rowName(n)).Height(4).Grow(1).MinWidth(0).Background(track)
+			ui.Text(c, percent(n.Size, cur.Size)).Width(48).TextAlign(ui.End).FontSize(12).TextColor(muted).FontFeatures("tnum")
+		})
+	case 4:
+		if n.Kind == scanner.SmallFiles {
+			return nil
+		}
+		reveal := ui.ButtonBase(c).Label("Reveal "+n.Name+" in Finder").Tooltip("Reveal in Finder").Size(30, 30).Radius(8).Center()
+		pressable(reveal, 0.97)
+		if reveal.Hovered() {
+			reveal.Background(text.Alpha(0.08))
+		}
+		reveal.Children(func() { ui.Icon(c, revealIcon).FontSize(15).TextColor(muted) }).OnClick(func() {
+			if err := a.reveal(n.Path()); err != nil {
+				a.errMsg = "Can't show " + n.Name + " in Finder. Rescan to refresh"
+			}
+		})
+	}
 	return clicked
 }
 
@@ -406,84 +547,26 @@ func rowName(n *scanner.Node) string {
 	return n.Name
 }
 
-func (a *app) row(c *ui.Context, cur, n *scanner.Node, col ui.Color) {
-	t := c.Theme()
-	icon := fileIcon
-	switch {
-	case n.Denied:
-		icon, col = lockIcon, t.Warning
-	case n.IsDir():
-		icon = folderIcon
-	case n.Kind == scanner.SmallFiles:
-		icon = filesIcon
-	}
-	ui.Box(c).Size(34, 34).Radius(9).Background(col.Alpha(0.15)).Center().Children(func() {
-		ui.Icon(c, icon).FontSize(17).TextColor(col)
-	})
-
-	share := 0.0
-	if cur.Size > 0 {
-		share = float64(n.Size) / float64(cur.Size)
-	}
-	ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(6).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-			name := ui.Text(c, rowName(n)).FontWeight(500).SingleLine().TruncateMiddle().Shrink(1).MinWidth(0)
-			if n.Kind == scanner.SmallFiles {
-				name.TextColor(t.TextMuted)
-			}
-			var detail string
-			switch {
-			case n.Denied:
-				detail = "no access"
-			case n.IsDir():
-				detail = plural(n.Items(), "item", "items")
-			case n.Kind == scanner.SmallFiles:
-				detail = "each under " + humanBytes(minFileSize(a.opts))
-			}
-			if detail != "" {
-				ui.Text(c, detail).FontSize(12).TextColor(t.TextMuted).SingleLine().FontFeatures("tnum")
-			}
-		})
-		ui.Box(c).Height(5).Radius(3).Background(t.Text.Alpha(0.07)).Children(func() {
-			ui.Box(c).Height(5).Radius(3).WidthPercent(float32(max(share*100, 0.6))).
-				Gradient(col.Alpha(0.55), col, 90)
-		})
-	})
-
-	ui.Column(c).Width(76).AlignItems(ui.End).Gap(2).Children(func() {
-		ui.Text(c, humanBytes(n.Size)).FontWeight(600).FontFeatures("tnum").SingleLine().
-			Tooltip(fmt.Sprintf("%s on disk, %s apparent", humanBytes(n.Size), humanBytes(n.Apparent)))
-		ui.Text(c, percent(n.Size, cur.Size)).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum")
-	})
-
-	if n.Kind == scanner.SmallFiles {
-		ui.Box(c).Size(30, 30)
-		ui.Box(c).Width(12)
-		return
-	}
-	reveal := ui.ButtonBase(c).Label("Reveal "+n.Name+" in Finder").Tooltip("Show in Finder").
-		Size(30, 30).Radius(8).Center()
-	if reveal.Hovered() {
-		reveal.Background(t.Text.Alpha(0.08))
-	}
-	reveal.Children(func() {
-		ui.Icon(c, revealIcon).FontSize(15).TextColor(t.TextMuted)
-	}).OnClick(func() {
-		if err := a.reveal(n.Path()); err != nil {
-			a.errMsg = "Could not reveal " + n.Name + ": " + err.Error()
-		}
-	})
-	chev := ui.Box(c).Width(12)
-	if n.IsDir() && !n.Denied {
-		chev.Children(func() {
-			ui.Icon(c, chevronIcon).FontSize(12).TextColor(t.TextMuted).Rotate(180)
-		})
-	}
-}
-
 func minFileSize(o scanner.Options) int64 {
 	if o.MinFileSize > 0 {
 		return o.MinFileSize
 	}
 	return scanner.DefaultMinFileSize
+}
+
+func (a *app) deniedNotice(c *ui.Context, denied int64) {
+	t := c.Theme()
+	ui.Row(c).Gap(12).Padding(10, 14).AlignItems(ui.Center).Radius(8).
+		Background(t.Warning.Alpha(0.12)).Children(func() {
+		ui.Icon(c, lockIcon).FontSize(16).TextColor(t.Warning)
+		ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+			ui.Text(c, plural(denied, "folder", "folders")+" skipped (no access)").FontWeight(600)
+			ui.Text(c, "Grant Full Disk Access to include them, then scan again").FontSize(12).TextColor(t.Text)
+		})
+		ui.Button(c.Key("fda"), "Open settings").OnClick(func() {
+			if err := a.openURL(fullDiskAccessURL); err != nil {
+				a.errMsg = err.Error()
+			}
+		})
+	})
 }
