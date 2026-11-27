@@ -1,12 +1,15 @@
 package main
 
 import (
+	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/zakiego/mac-disk-scanner/scanner"
 )
 
 // testApp runs the real scan goroutines, but queues their UI updates so
@@ -27,7 +30,7 @@ func newTestApp(t *testing.T, root string) *testApp {
 	ta.update = func(fn func()) { ta.updates <- fn }
 	ta.reveal = func(p string) error { ta.revealed = append(ta.revealed, p); return nil }
 	ta.openURL = func(u string) error { ta.opened = append(ta.opened, u); return nil }
-	ta.tt = ui.NewTester(ta.view, 900, 640)
+	ta.tt = ui.NewTester(ta.view, 1040, 700)
 	return ta
 }
 
@@ -105,7 +108,7 @@ func tree(t *testing.T) string {
 
 func TestEmptyState(t *testing.T) {
 	ta := newTestApp(t, t.TempDir())
-	ta.want("See what takes up space", "Scan", "Home", "Whole Disk")
+	ta.want("See what takes up space", "Scan", "Home", "Whole Disk", "Scan Home Folder", "Scan Whole Disk")
 }
 
 func TestScanDrillDownAndBack(t *testing.T) {
@@ -118,7 +121,10 @@ func TestScanDrillDownAndBack(t *testing.T) {
 	if ta.phase != done || ta.cur != ta.result.Root {
 		t.Fatalf("phase %v, cur %v", ta.phase, ta.cur)
 	}
-	ta.want("Documents", "Pictures", "tiny", "1 smaller file", "6 files")
+	ta.want("Documents", "Pictures", "tiny", "1 smaller file", "On disk", "Files", "Folders")
+	if ta.cur.Files != 6 || ta.cur.Dirs != 4 {
+		t.Errorf("root files %d dirs %d, want 6 and 4", ta.cur.Files, ta.cur.Dirs)
+	}
 
 	// Largest first.
 	if kids := ta.cur.Children; kids[0].Name != "Documents" || kids[1].Name != "Pictures" {
@@ -281,3 +287,95 @@ func TestFormat(t *testing.T) {
 	}
 }
 
+func TestLaunchPath(t *testing.T) {
+	if got := launchPath([]string{"-psn_0_1234", "/tmp"}); got != "/tmp" {
+		t.Errorf("launchPath = %q", got)
+	}
+	if got := launchPath(nil); got != "" {
+		t.Errorf("launchPath(nil) = %q", got)
+	}
+}
+
+// TestScreenshot renders the result screen for a real folder to a PNG,
+// for the README: SCREENSHOT=out.png SCREENSHOT_ROOT=~/Code go test -run Screenshot
+func TestScreenshot(t *testing.T) {
+	out := os.Getenv("SCREENSHOT")
+	if out == "" {
+		t.Skip("set SCREENSHOT to a PNG path")
+	}
+	root := expandHome(os.Getenv("SCREENSHOT_ROOT"))
+	if root == "" {
+		root = tree(t)
+	}
+	ta := newTestApp(t, root)
+	ta.tt.SetSize(1040, 700)
+	ta.tt.SetScale(2)
+	if os.Getenv("SCREENSHOT_DARK") != "" {
+		ta.tt.SetDark(true)
+	}
+	ta.click("Scan")
+	ta.settle()
+	ta.tt.Advance(time.Second) // let the chart's entrance finish
+	f, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, ta.tt.Image()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHomeCardScansHome(t *testing.T) {
+	ta := newTestApp(t, t.TempDir())
+	home, _ := os.UserHomeDir()
+	ta.app.opts.Concurrency = 1
+	ta.click("Scan Home Folder")
+	if ta.path != home || ta.phase != scanning {
+		t.Errorf("path %q phase %v after Scan Home Folder", ta.path, ta.phase)
+	}
+	ta.click("Cancel")
+	ta.settle()
+}
+
+func TestSunburstHitTest(t *testing.T) {
+	root := &scanner.Node{Name: "/r", Kind: scanner.Dir, Size: 100}
+	big := &scanner.Node{Name: "big", Kind: scanner.Dir, Size: 75, Parent: root}
+	small := &scanner.Node{Name: "small", Kind: scanner.File, Size: 25, Parent: root}
+	inner := &scanner.Node{Name: "inner", Kind: scanner.File, Size: 75, Parent: big}
+	root.Children = []*scanner.Node{big, small}
+	big.Children = []*scanner.Node{inner}
+
+	theme := ui.LightTheme()
+	segs := layoutSegments(theme, root)
+	if len(segs) != 3 {
+		t.Fatalf("%d segments, want 3", len(segs))
+	}
+	const size = 200
+	at := func(ring int, angle float64) *scanner.Node {
+		r0, r1 := ringRadii(size, ring)
+		r := float64(r0+r1) / 2
+		x := float32(size/2 + r*math.Sin(angle))
+		y := float32(size/2 - r*math.Cos(angle))
+		if i := segmentAt(segs, size, x, y); i >= 0 {
+			return segs[i].node
+		}
+		return nil
+	}
+	// big covers the first three quarters clockwise from the top.
+	if n := at(0, math.Pi/2); n != big {
+		t.Errorf("inner ring at 3 o'clock: %v", n)
+	}
+	if n := at(0, 1.75*math.Pi); n != small {
+		t.Errorf("inner ring at 10:30: %v", n)
+	}
+	if n := at(1, math.Pi); n != inner {
+		t.Errorf("outer ring at 6 o'clock: %v", n)
+	}
+	if n := at(1, 1.75*math.Pi); n != nil {
+		t.Errorf("outer ring over a file: %v", n)
+	}
+	if i := segmentAt(segs, size, size/2, size/2); i != -1 {
+		t.Errorf("center hit segment %d", i)
+	}
+}
