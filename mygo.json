@@ -1,6 +1,6 @@
 {
   "name": "Disk Scanner",
-  "identifier": "com.example.diskscanner",
+  "identifier": "com.zakiego.diskscanner",
   "version": "0.1.0",
   "out": "build",
   "ios": { "minimumSystemVersion": "17.0" },
