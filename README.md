@@ -1,5 +1,7 @@
 # Disk Scanner
 
+Website: https://diskscanner.zakiego.com
+
 A small macOS disk usage scanner, in the spirit of DaisyDisk and GrandPerspective. Pick a folder, scan it, and drill down through its biggest folders and files. It's report-only: nothing is ever deleted.
 
 Built with [MyGo](https://mygo.run) native UI, so it's pure Go: no cgo, no JavaScript, no webview. The app is a 10 MB bundle and idles at about 33 MB of memory.
@@ -49,7 +51,11 @@ open "build/darwin-arm64/Disk Scanner.app"
 "build/darwin-arm64/Disk Scanner.app/Contents/MacOS/Disk Scanner" ~/Downloads
 ```
 
-The app isn't notarized, so the first launch of a downloaded build needs right-click › Open.
+The app isn't notarized yet, so a downloaded build needs this once before it opens (right-click › Open no longer works on macOS 15 and later):
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/Disk Scanner.app"
+```
 
 ## Layout
 
