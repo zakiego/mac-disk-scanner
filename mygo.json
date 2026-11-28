@@ -3,6 +3,14 @@
   "identifier": "com.zakiego.diskscanner",
   "version": "0.1.0",
   "out": "build",
-  "ios": { "minimumSystemVersion": "17.0" },
-  "android": { "minSdk": 26 }
+  "ios": {
+    "minimumSystemVersion": "17.0"
+  },
+  "android": {
+    "minSdk": 26
+  },
+  "updates": {
+    "publicKey": "iSkrzJlhr8XK3G/9wMDbP1KDadALU+nrLxFyrdIfvDI=",
+    "github": "zakiego/mac-disk-scanner"
+  }
 }
