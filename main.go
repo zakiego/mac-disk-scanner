@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
 	"github.com/zakiego/mac-disk-scanner/scanner"
 )
@@ -28,7 +29,11 @@ func main() {
 		}
 	}
 
+	// The update window, and a check in the background after launch.
+	mygo.Use(native.Plugin)
+
 	mygo.App.WhenReady(func() {
+		mygo.App.SetMenu(appMenu())
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:     "Disk Scanner",
 			Width:     1040,
