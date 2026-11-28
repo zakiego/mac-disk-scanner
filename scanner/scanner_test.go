@@ -324,3 +324,40 @@ func TestRootSkipsDataVolume(t *testing.T) {
 		t.Errorf("scan of / does not skip %s", DataVolume)
 	}
 }
+
+func TestDatalessFoldersAreNotEntered(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "local", "a.bin"), 100<<10)
+	cloud := filepath.Join(root, "Notes.mindnode")
+	write(t, filepath.Join(cloud, "resources", "b.bin"), 100<<10)
+
+	var st syscall.Stat_t
+	if err := syscall.Lstat(cloud, &st); err != nil {
+		t.Fatal(err)
+	}
+	// SF_DATALESS can't be set from user space, so mark the folder by inode.
+	orig := isDataless
+	isDataless = func(s *syscall.Stat_t) bool { return s.Ino == st.Ino && s.Dev == st.Dev }
+	t.Cleanup(func() { isDataless = orig })
+
+	res := run(t, root, Options{MinFileSize: -1, PruneBelow: -1})
+	if res.Cloud != 1 {
+		t.Errorf("Cloud = %d, want 1", res.Cloud)
+	}
+	n := res.Root.Child("Notes.mindnode")
+	if n == nil || !n.Cloud || len(n.Children) != 0 {
+		t.Fatalf("cloud folder node %+v, want Cloud with no children", n)
+	}
+	if res.Files != 1 {
+		t.Errorf("Files = %d, want 1 (the cloud folder's file is not read)", res.Files)
+	}
+}
+
+func TestIsDatalessReadsTheFlag(t *testing.T) {
+	if !isDataless(&syscall.Stat_t{Flags: sfDataless}) {
+		t.Error("SF_DATALESS not detected")
+	}
+	if isDataless(&syscall.Stat_t{Flags: 0x20 /* UF_COMPRESSED */}) {
+		t.Error("compressed reported as dataless")
+	}
+}

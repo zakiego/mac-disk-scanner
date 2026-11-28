@@ -254,6 +254,9 @@ func (a *app) scanningView(c *ui.Context) {
 			if p.Denied > 0 {
 				line += " · " + count(p.Denied) + " no access"
 			}
+			if p.Cloud > 0 {
+				line += " · " + count(p.Cloud) + " in iCloud"
+			}
 			ui.Text(c, line).TextColor(t.TextMuted).FontFeatures("tnum")
 		})
 		ui.Text(c, tildePath(p.Current)).TextColor(t.TextMuted).FontSize(12).
@@ -453,6 +456,8 @@ func (a *app) ledger(c *ui.Context, cur *scanner.Node) (clicked *scanner.Node) {
 					msg := "This folder is empty"
 					if cur.Denied {
 						msg = "No access to this folder"
+					} else if cur.Cloud {
+						msg = "In iCloud only, not on this Mac"
 					}
 					ui.Text(c, msg).TextColor(t.TextMuted).Padding(16)
 				}
@@ -505,6 +510,8 @@ func (a *app) cell(c *ui.Context, cur, n *scanner.Node, col int, color ui.Color,
 		switch {
 		case n.Denied:
 			items = "no access"
+		case n.Cloud:
+			items = "in iCloud"
 		case n.IsDir(), n.Kind == scanner.SmallFiles:
 			items = count(n.Items())
 		}

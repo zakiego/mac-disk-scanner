@@ -21,6 +21,15 @@ const DataVolume = "/System/Volumes/Data"
 // ErrNotFolder is returned when the root to scan is a file.
 var ErrNotFolder = errors.New("not a folder")
 
+// sfDataless is SF_DATALESS from <sys/stat.h>: the entry is a placeholder
+// for content that lives in the cloud (iCloud Drive, other file
+// providers). Listing a dataless folder makes macOS download its contents
+// first, which can take seconds per folder and can't be interrupted.
+const sfDataless = 0x40000000
+
+// isDataless reports whether st is a cloud placeholder. Tests swap it.
+var isDataless = func(st *syscall.Stat_t) bool { return st.Flags&sfDataless != 0 }
+
 // Defaults for Options fields left at zero.
 const (
 	DefaultMinFileSize = 64 << 10 // 64 KiB
@@ -54,6 +63,7 @@ type Progress struct {
 	Dirs    int64
 	Bytes   int64
 	Denied  int64
+	Cloud   int64
 	Current string
 }
 
@@ -67,6 +77,10 @@ type Result struct {
 	Denied int64
 	// DeniedPaths holds the first few of them.
 	DeniedPaths []string
+	// Cloud counts folders that were not entered because their contents
+	// are in the cloud only (iCloud Drive placeholders). They take no
+	// space on this disk until downloaded.
+	Cloud int64
 	// Errors counts entries that vanished or could not be stat'ed.
 	Errors int64
 	// OtherVolumes counts mount points that were not entered.
@@ -91,6 +105,7 @@ type Scanner struct {
 
 	files, dirs, bytes, denied atomic.Int64
 	errs, otherVol, hardLinks  atomic.Int64
+	cloud                      atomic.Int64
 	current                    atomic.Pointer[string]
 
 	sem  chan struct{}
@@ -126,6 +141,7 @@ func (s *Scanner) Progress() Progress {
 		Dirs:   s.dirs.Load(),
 		Bytes:  s.bytes.Load(),
 		Denied: s.denied.Load(),
+		Cloud:  s.cloud.Load(),
 	}
 	if c := s.current.Load(); c != nil {
 		p.Current = *c
@@ -187,6 +203,7 @@ func (s *Scanner) Run(ctx context.Context, root string) (*Result, error) {
 		Dirs:         s.dirs.Load(),
 		Denied:       s.denied.Load(),
 		DeniedPaths:  denied,
+		Cloud:        s.cloud.Load(),
 		Errors:       s.errs.Load(),
 		OtherVolumes: s.otherVol.Load(),
 		HardLinks:    s.hardLinks.Load(),
@@ -254,6 +271,13 @@ func (s *Scanner) walk(ctx context.Context, n *Node, path string, isRoot, holdsS
 			n.Children = append(n.Children, child)
 			s.dirs.Add(1)
 			s.bytes.Add(alloc)
+			if isDataless(&st) {
+				// Its contents are in the cloud only; reading it
+				// would download them.
+				child.Cloud = true
+				s.cloud.Add(1)
+				continue
+			}
 			select {
 			case s.sem <- struct{}{}:
 				wg.Add(1)

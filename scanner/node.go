@@ -50,6 +50,9 @@ type Node struct {
 	Kind Kind
 	// Denied is set on a folder that could not be read.
 	Denied bool
+	// Cloud is set on a folder whose contents are in the cloud only, so it
+	// was not entered.
+	Cloud bool
 	// Pruned is set on a folder whose subtree was too small to keep in
 	// memory: its totals are right but its Children are gone.
 	Pruned bool
