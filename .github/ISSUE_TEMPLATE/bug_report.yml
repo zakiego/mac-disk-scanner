@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in Disk Scanner doesn't work the way the docs say it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Found a security problem? Don't open an issue. See SECURITY.md for how to report it privately.
+        Replace your user name and private folder names with made-up ones in anything you paste below.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest set of steps that shows the problem, and what you scanned.
+      placeholder: |
+        1. Scan home folder
+        2. Open Library
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "The Disk Scanner version (Disk Scanner, About Disk Scanner), your macOS version, and Apple silicon or Intel"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Scanning and totals
+        - Results and navigation
+        - Full Disk Access
+        - Install or updates
+        - Docs or site
+        - Other
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Any error the app showed, plus how big the scanned folder is
+      render: text
