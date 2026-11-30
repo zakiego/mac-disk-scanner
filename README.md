@@ -4,6 +4,9 @@ A small macOS disk usage scanner, in the spirit of DaisyDisk and GrandPerspectiv
 
 [Website](https://diskscanner.zakiego.com) · [Docs](https://diskscanner.zakiego.com/docs) · [Changelog](https://diskscanner.zakiego.com/docs/changelog)
 
+> [!NOTE]
+> Disk Scanner is experimental and still early. Things may change between releases, so double-check a size before you delete anything because of it.
+
 ![Disk Scanner showing a scan of /System/Library: 16.5 GB, with AssetsV2 and PrivateFrameworks taking most of it](docs/screenshot-dark.png)
 
 Built with [MyGo](https://mygo.run) native UI, so it's pure Go: no cgo, no JavaScript, no webview. The app is a 10 MB bundle and idles at about 33 MB of memory.
