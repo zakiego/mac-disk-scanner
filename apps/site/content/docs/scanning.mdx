@@ -1,0 +1,37 @@
+---
+title: Scanning
+description: What to scan, how to read the results, and how to move around them.
+---
+
+## Pick what to scan
+
+The start screen has three choices:
+
+- Scan home folder: your home folder.
+- Scan whole disk: the startup disk, `/`.
+- Choose a folder…: any folder you pick.
+
+While it scans, the window shows files, folders, bytes and the path it's on. Cancel or Esc stops it right away.
+
+You can also pass a folder on the command line, and the app scans it at launch:
+
+```bash
+"/Applications/Disk Scanner.app/Contents/MacOS/Disk Scanner" ~/Downloads
+```
+
+## Read the results
+
+The top shows the folder's total, then one stacked bar of where its space goes, with the biggest items in the legend. Under it, a table lists everything in the folder, largest first, with its item count, size and share.
+
+Rescan scans the same folder again. New scan goes back to the start screen.
+
+## Move around
+
+| To | Do |
+| --- | --- |
+| Open a folder | Click it in the table or the legend, or select it with the arrow keys and press Enter |
+| Go back | The back button, the breadcrumbs, or Cmd + Up |
+| Show it in Finder | The magnifier on its row |
+| Stop a scan | Cancel or Esc |
+
+The magnifier runs `open -R` on the path, so Finder opens with the item selected. Disk Scanner itself never deletes, moves or changes a file.

@@ -1,0 +1,38 @@
+---
+title: Changelog
+description: Every Disk Scanner release, newest first.
+---
+
+Disk Scanner uses [semantic versioning](https://semver.org). Each release is a git tag `vX.Y.Z` on `main`. The app shows yours under Disk Scanner, About Disk Scanner.
+
+- While the version starts with `0.`, a minor bump (`0.2.0`) adds features or changes behavior. A patch bump (`0.1.1`) only fixes things.
+- From `1.0.0` on, a major bump means you have to do something when you upgrade, and the release notes say what.
+- Each release groups its changes by feature. Changes that need action from you on upgrade come first, under "Breaking".
+- Each entry ends with the PR that made it. The first release, `0.1.0`, sums up what existed before this changelog did, so its entries have no link.
+
+## Unreleased
+
+### Site
+
+- Added: Docs with a quick start, scanning, how it counts, Full Disk Access and this changelog. ([#4](https://github.com/zakiego/mac-disk-scanner/pull/4))
+
+## 0.2.0 (2026-11-28)
+
+### Scanner
+
+- Fixed: Folders that only exist in iCloud are skipped instead of slowing the scan, and Cancel stops a scan right away. ([#1](https://github.com/zakiego/mac-disk-scanner/pull/1))
+
+### Install and updates
+
+- Added: Check for Updates in the app menu, plus a check in the background after launch. ([#2](https://github.com/zakiego/mac-disk-scanner/pull/2))
+
+## 0.1.0 (2026-11-28)
+
+### Scanner
+
+- Added: Real allocated sizes, as `du` counts them, with hard links counted once.
+
+### App
+
+- Added: Scan your home folder, the whole startup disk, or any folder, with live progress and Cancel.
+- Added: A stacked bar and a table of where a folder's space goes, largest first, with drill-down and Reveal in Finder.

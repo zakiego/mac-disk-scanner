@@ -4,3 +4,11 @@ mygo_windows_*.syso
 
 # impeccable hook cache
 /.impeccable/hook.cache.json
+
+# Node and the site
+node_modules/
+.next/
+out/
+.source/
+*.tsbuildinfo
+next-env.d.ts

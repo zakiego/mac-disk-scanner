@@ -1,0 +1,28 @@
+---
+title: Quick start
+description: Install Disk Scanner and find your biggest folders in under a minute.
+---
+
+1. Download the `.dmg` from the [latest release](https://github.com/zakiego/mac-disk-scanner/releases/latest). One build runs on Apple silicon and Intel Macs.
+2. Open it and drag Disk Scanner to Applications.
+3. The app isn't notarized yet, so run this once in Terminal before you open it:
+
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/Disk Scanner.app"
+   ```
+
+   Right-click and Open no longer gets past this on macOS 15 and later.
+4. Open Disk Scanner and choose Scan home folder. It scans your home folder and shows live progress: files, folders, bytes and the current path.
+5. When it's done, the biggest folder is at the top of the table. Click it to go deeper.
+
+Disk Scanner never deletes anything. When you find something to remove, reveal it in Finder and decide there.
+
+## Updates
+
+The app checks for a new version in the background after it starts, and Check for Updates in the Disk Scanner menu checks right away.
+
+## What's next
+
+- [Scanning](/docs/scanning): what to scan, reading the results, and every shortcut.
+- [How it counts](/docs/how-it-counts): why its totals match `du`, not Finder.
+- [Full Disk Access](/docs/full-disk-access): include the folders macOS hides.

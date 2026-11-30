@@ -1,0 +1,25 @@
+---
+title: How it counts
+description: Why Disk Scanner's totals match du, and what it skips.
+---
+
+## Real disk use
+
+Disk Scanner counts the space a file really takes on disk, its allocated size (`st_blocks * 512`). That's the number `du` gives. The apparent size, the file's length, is shown next to it.
+
+The two differ for sparse files, which take less space than their length, and for APFS-compressed system files. That's also why Finder's numbers can disagree.
+
+- Symlinks are never followed.
+- A hard-linked file is counted once, however many names it has.
+
+## What it skips
+
+- It stays on the volume it started on. Other mount points are skipped and reported.
+- Scanning `/` includes the Data volume once, through its firmlinks (`/Users`, `/Applications` and so on), and skips `/System/Volumes/Data` so nothing is counted twice.
+- Folders it can't read are skipped and counted, shown as "N folders skipped (no access)". [Full Disk Access](/docs/full-disk-access) lets it read most of them.
+
+## Memory
+
+To keep memory flat on big scans, files under 64 KB are grouped into one "smaller files" row per folder, and folders under 1 MB keep their totals but drop their children. Opening one of those scans it again on demand.
+
+Scanning a 164 GB home folder with 2.8 million files and 327,000 folders peaked at about 170 MB of memory and settled at about 108 MB. At rest the app uses about 33 MB, and the bundle is about 10 MB.
